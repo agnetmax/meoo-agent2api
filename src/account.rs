@@ -856,6 +856,21 @@ mod tests {
             cookie_from_payload(&json!({ "cookies": rows })),
             "oneday_sid=a; login_oneday_ticket=b"
         );
+        // 3b) 宿主声明式 webview capture 的完整载荷（origin / cookies / localStorage / userAgent）。
+        let capture = json!({
+            "origin": "https://meoo.com",
+            "cookies": [
+                {"name": "oneday_sid", "value": "a", "domain": "meoo.com", "path": "/"},
+                {"name": "login_oneday_ticket", "value": "b", "domain": "meoo.com", "path": "/"},
+                {"name": "aliyun_session", "value": "z", "domain": "account.aliyun.com", "path": "/"}
+            ],
+            "localStorage": {},
+            "userAgent": "Mozilla/5.0"
+        });
+        assert_eq!(
+            cookie_from_payload(&capture),
+            "oneday_sid=a; login_oneday_ticket=b"
+        );
         // 4) headers.Cookie / name->value 映射。
         let headers = json!({"headers": {"Cookie": "oneday_sid=a; login_oneday_ticket=b"}});
         assert_eq!(

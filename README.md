@@ -1,10 +1,10 @@
 # Meoo 秒悟 × Agent2API 提供商插件
 
-把阿里系应用构建 Agent **Meoo（秒悟，meoo.com）** 接入 Agent2API：**网页登录**（桌面内嵌窗口走阿里云 SSO 自动兑换 meoo.com 网页 Cookie，浏览器/手机面板粘贴网页 Cookie，均自动创建个人 `meoo_ak_` API Key，对话与每日签到都可用），或粘贴 `meoo_ak_` API Key + 网页 Cookie / 凭据文本；外置浏览器的**网页设备授权登录**作为仅 API Key 的备用方式。之后在 Agent2API 里直接用 Meoo 的模型与 Agent 对话（按原客户端会话续接）、查看模型与性能档位目录、积分用量，并用网页 Cookie 领取每日登录积分。
+把阿里系应用构建 Agent **Meoo（秒悟，meoo.com）** 接入 Agent2API：**网页登录**（桌面内嵌窗口由宿主声明式自动捕获 meoo.com 网页 Cookie，浏览器/手机面板粘贴网页 Cookie，均自动创建个人 `meoo_ak_` API Key，对话与每日签到都可用），或粘贴 `meoo_ak_` API Key + 网页 Cookie / 凭据文本；外置浏览器的**网页设备授权登录**作为仅 API Key 的备用方式。之后在 Agent2API 里直接用 Meoo 的模型与 Agent 对话（按原客户端会话续接）、查看模型与性能档位目录、积分用量，并用网页 Cookie 领取每日登录积分。
 
-- 插件包：`dist/meoo-agent2api-0.1.2-wasm32-unknown-unknown.zip`（253,309 字节）
-  SHA256：`408f73b6b14679e863a386a7d939193dad94854d81d473723ec574e8ef815345`
-- 插件 ID：`meoo-agent2api`　provider：`meoo`　版本：**0.1.2**　许可：AGPL-3.0-only
+- 插件包：`dist/meoo-agent2api-0.1.4-wasm32-unknown-unknown.zip`（253,825 字节）
+  SHA256：`c01df786c02a338bf609aa277da04606228dde7274d89979c6caec524be6d0d4`
+- 插件 ID：`meoo-agent2api`　provider：`meoo`　版本：**0.1.4**　许可：AGPL-3.0-only　最低主程序：**Agent2API 3.7.6+**（`login.webview-capture.v1`）
   （开发期包 id 为 `agent2api-wasm-meoo`；因 Agent2API 社区收录清单禁止占用官方前缀 `agent2api-wasm-`，发布版改为 `meoo-agent2api`，provider id 不变）
 - 形态：Agent2API 标准 **Provider Plugin（Rust → WASM，wasm32-unknown-unknown）**，符合 [官方插件开发文档](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md) 与 [Agent2Providers 编写指南](https://github.com/ProvidersPlugin/Agent2Providers/blob/main/docs/writing-provider-plugin.md)
 - 上游：`https://meoo.com`（`wasm.json` 只声明这一个源）
@@ -12,18 +12,18 @@
 ## 导入
 
 Agent2API → 插件 → 更多操作 → 从文件安装，选择：
-`dist/meoo-agent2api-0.1.2-wasm32-unknown-unknown.zip`
+`dist/meoo-agent2api-0.1.4-wasm32-unknown-unknown.zip`
 
 也可用自定义插件源（见下方「发布与收录」）或 GitHub 仓库直装 `1720609125/meoo-agent2api`。
 
 ## 四种登录方式
 
 1. **Meoo 网页登录（推荐，自动保存签到 Cookie）**（methodIndex 0，`type: oauth`，`browserMode: plugin`）
-   - **桌面端内嵌窗口**：插件调 `GET /api/auth/login_url?edition=personal` 取阿里云 SSO 授权地址（`redirect_uri` 固定 `https://meoo.com/aliyunLogin`），内嵌窗口打开它；用户完成登录（阿里云账号密码 / 短信验证码 / 扫码）后，宿主在导航到 `/aliyunLogin?code=…&state=…` 前拦截回调并交给 `login.callback`；插件用一次性 `code` 自己请求 `/aliyunLogin`，从 `Set-Cookie` 取出 `oneday_sid` + `login_oneday_ticket` 网页 Cookie（不依赖宿主硬编码捕获，也不读取系统浏览器）。
+   - **桌面端内嵌窗口（需 Agent2API 3.7.6+）**：插件调 `GET /api/auth/login_url?edition=personal` 取阿里云 SSO 授权地址（`redirect_uri` 固定 `https://meoo.com/aliyunLogin`），内嵌窗口打开它；用户完成登录（阿里云账号密码 / 短信验证码 / 扫码）后，宿主按 `wasm.json` 的 `webview_capture`（`login.webview-capture.v1`，method 0，目标源 `https://meoo.com`，必需 Cookie `oneday_sid` + `login_oneday_ticket`）从真实窗口自动抓取网页 Cookie，并把 capture JSON 交给 `login.callback`；插件用该 Cookie 校验身份、自动创建个人 API Key 并保存 `webCookie`。旧版回调 URL（`/aliyunLogin?code=…&state=…`）兑换 `Set-Cookie` 的路径继续作为手动粘贴回调时的兜底。
    - **浏览器 / 手机面板（外置浏览器）**：宿主打开 `https://meoo.com/`，用户登录后按 F12 复制 meoo.com 的整行 Cookie（含 `oneday_sid` 与 `login_oneday_ticket`）粘贴到「授权码或令牌」手动回调框提交即可；插件同样自动换取 API Key，也可直接用方式 2 只贴 Cookie。
    - 拿到 Cookie 后插件用 `/api/v1/user/me` 校验身份，再复用原网页 `/cli/login` 的两步自动创建个人 API Key：`POST /api/v1/cli/auth/approve` 批准一个新会话 → 轮询 `GET /api/v1/cli/auth/session/<id>` 取回 `meoo_ak_`；
    - 保存的 secret 同时含 `apiKey`（对话）与 `webCookie`（每日签到，含 `oneday_sid` + `login_oneday_ticket`）；
-   - 实现要点：`login.start` 阶段宿主不会给普通 Cookie 登录注入 `login` flow，因此本插件不使用 login scope 状态，把备注名 / 项目 urlId / SSO state 存进宿主 `session`（`sessions.v1`）；`wasm.json` 不声明 `login.callback.v1`，否则宿主会按交互式 OAuth 回调校验 URL 的 `state`，拒绝阿里云 SSO 的原始回跳与粘贴的整行 Cookie。
+   - 实现要点：`login.start` 阶段宿主不会给普通 Cookie 登录注入 `login` flow，因此本插件不使用 login scope 持久状态，把备注名 / 项目 urlId / SSO state 存进宿主 `session`（`sessions.v1`）；`wasm.json` 声明 `login.webview-capture.v1` 与 `webview_capture`（宿主标记 `min_app_version: 3.7.6`），但不声明 `login.callback.v1`，否则宿主会按交互式 OAuth 回调校验 URL 的 `state`，拒绝阿里云 SSO 原始回跳、capture JSON 与粘贴的整行 Cookie。
 2. **Meoo API Key**（methodIndex 1，`type: api` 内联表单）
    - 填 `meoo_ak_` 开头的 API Key；可另填网页 Cookie（`oneday_sid` + `login_oneday_ticket`，每日签到用）与项目 urlId；
    - 在线校验身份 `/open/v1/cli-compat/account/identity` 并自动解析可用项目。
@@ -43,7 +43,7 @@ Agent2API → 插件 → 更多操作 → 从文件安装，选择：
 - **模型与性能档位目录**：`GET .../agent/capabilities` 在线刷新，按 `speed_tier` 展开模型。
 - **积分用量**：`/open/v1/cli-compat/account/points` 与 `entitlement`。
 - **每日签到**：用账号绑定的网页 Cookie 调原 Web 前端链路 `GET /api/mc/entitlement/init` 领取每日登录积分，以接口回执确认到账（「Meoo 网页登录」账号自动带 Cookie；API Key 账号需填 Cookie；设备授权备用方式不含 Cookie，无法自动签到）。
-- **错误归因**：401 → `meoo_auth`，403 → `meoo_forbidden`（含 scope 不足提示），429 → `meoo_rate_limited`（按受限规则冷却并切换账号）。
+- **错误归因**：401 → `meoo_auth`，403 → `meoo_forbidden`（含 scope 不足提示），429 → `meoo_rate_limited`（按受限规则冷却并切换账号）；`provider.info` 顶层声明 `error_semantics.relogin_required = [meoo_auth, meoo_identity_changed]`，API Key 失效时宿主会把账号标为需重新登录并跳过查额重试/预热。
 
 ## 公开视图（踩坑记录）
 
@@ -63,18 +63,20 @@ cargo build --release --target wasm32-unknown-unknown
 
 `Cargo.toml` 通过 Git 引用 `https://github.com/ProvidersPlugin/Agent2Providers`（`branch = "main"`）的 `agent2api-wasm-sdk`；`build.sh` 会把 `pack.json`、`wasm.json`、`meoo.wasm`、`assets/` 放到 ZIP 根层级并写出同名 `.sha256`。
 
-单测（host 目标）：`cargo test`（45 项）。
+单测（host 目标）：`cargo test`（45 项）。0.1.4 起插件最低要求主程序 **3.7.6+**；SDK 仍从 `Agent2Providers` `main` 分支引用（宿主侧新能力不依赖 beta SDK 才能编译）。
 
 ## 发布与收录
 
+- **版本 0.1.4**（2026-12-27）：接入 Agent2API 3.7.6+ 开放的声明式内置浏览器抓登录 `login.webview-capture.v1`（桌面端从真实内嵌窗口自动抓取 `oneday_sid` + `login_oneday_ticket`，无需依赖回调 URL 拦截），补充 `provider.info.error_semantics`（`meoo_auth` / `meoo_identity_changed` → `relogin_required`），并在 `pack.json` 声明 `min_app_version: 3.7.6`。
+- **版本 0.1.3**（2026-12-22）：将 `capabilities.refresh_uses_account` 修正为 `true`，模型目录按账号/项目刷新，获取模型弹窗正确显示账号来源。
 - **版本 0.1.2**（2026-12-20）：修复 0.1.1 网页登录在浏览器/手机面板报「需要宿主桌面内嵌登录窗口」以及桌面端不会自动捕获 Cookie 的问题 —— 改为阿里云 SSO 回调（`/aliyunLogin`）由插件自己换 `Set-Cookie` 网页 Cookie；外置浏览器模式支持粘贴整行 Cookie；移除 `login.callback.v1` 避免宿主拒绝原始回调/Cookie；补 `sessions.v1` 并把登录上下文存入宿主 session（不再依赖 start 阶段不存在的 login flow 状态）。
 - **版本 0.1.1**（2026-12-20）：修复网页登录账号无法签到 —— 「Meoo 网页登录」改为宿主内嵌官方登录窗口（`browserMode: plugin` + `sdk::cookie_login`）自动捕获 meoo.com 网页 Cookie，并用 Cookie 自动批准 CLI 授权会话换取 `meoo_ak_` API Key，同一账号同时保存 `apiKey` + `webCookie`；原设备授权登录保留为 methodIndex 3 备用入口。（0.1.2 已修复其依赖宿主硬编码捕获 Cookie 与 external 模式报错的问题。）
 - **版本 0.1.0**（2026-12-19 首个公开版本）：网页设备授权登录 / API Key / 凭据文本导入、会话续接、模型目录、积分用量、每日签到。
-- **GitHub**：`https://github.com/1720609125/meoo-agent2api`，最新 Release `v0.1.2` 附 `meoo-agent2api-0.1.2-wasm32-unknown-unknown.zip` 与同名 `.sha256`，仓库 Topics：`agent2api-plugin`（社区自动收录三件套：根目录清单 + 正式 Release 资产 + Topic）。
-- **Gitee**：`https://gitee.com/agentmax/meoo-agent2api`，最新 Release `v0.1.2` 托管同一资产。
+- **GitHub**：`https://github.com/1720609125/meoo-agent2api`，最新 Release `v0.1.4` 附 `meoo-agent2api-0.1.4-wasm32-unknown-unknown.zip` 与同名 `.sha256`，仓库 Topics：`agent2api-plugin`（社区自动收录三件套：根目录清单 + 正式 Release 资产 + Topic）。
+- **Gitee**：`https://gitee.com/agentmax/meoo-agent2api`，最新 Release `v0.1.4` 托管同一资产。
 - **自定义插件源**：Agent2API → 插件 → 插件设置 → 插件源，填
   `https://gitee.com/agentmax/agent2api-plugin-source/raw/master/catalog.json`
-  （`catalog.json` 已收录 `meoo-agent2api` 0.1.2）。
+  （`catalog.json` 已收录 `meoo-agent2api` 0.1.4）。
 
 ## 已验证 / 未验证
 

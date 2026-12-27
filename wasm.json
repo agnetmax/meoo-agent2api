@@ -15,8 +15,44 @@
     "catalog.accounts.v1",
     "chat.stream.v1",
     "login.forms.v1",
+    "login.webview-capture.v1",
     "errors.v1"
   ],
+  "webview_capture": {
+    "version": 1,
+    "rules": [
+      {
+        "method": 0,
+        "target_origins": [
+          "https://meoo.com"
+        ],
+        "allowed_hosts": [
+          "meoo.com",
+          "www.meoo.com",
+          "aliyun.com",
+          "account.aliyun.com",
+          "passport.aliyun.com",
+          "signin.aliyun.com",
+          "login.aliyun.com",
+          "oauth.aliyun.com"
+        ],
+        "cookie_domains": [
+          "meoo.com"
+        ],
+        "cookie_names": [
+          "oneday_sid",
+          "login_oneday_ticket"
+        ],
+        "cookie_all_paths": false,
+        "required_cookies": [
+          "oneday_sid",
+          "login_oneday_ticket"
+        ],
+        "stable_ms": 1500,
+        "allow_https_popups": true
+      }
+    ]
+  },
   "origins": [
     "https://meoo.com"
   ],

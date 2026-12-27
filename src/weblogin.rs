@@ -38,7 +38,7 @@ pub const ALLOWED_HOSTS: &[&str] = &[
 /// 与 `sdk::cookie_login::start` 的宿主会话 TTL 对齐（5 分钟）。
 pub const TTL_MS: i64 = 5 * 60 * 1000;
 
-const EMBEDDED_INSTRUCTIONS: &str = "请在官方登录窗口完成 Meoo 登录（阿里云账号密码 / 短信验证码 / 扫码）；登录回调会自动换取 meoo.com 网页 Cookie 并创建个人 API Key，可直接对话与每日签到。若窗口没有自动完成，可把 meoo.com 的整行 Cookie（含 oneday_sid 与 login_oneday_ticket）粘贴到下方提交。";
+const EMBEDDED_INSTRUCTIONS: &str = "请在官方登录窗口完成 Meoo 登录（阿里云账号密码 / 短信验证码 / 扫码）；登录成功后宿主会自动捕获 meoo.com 网页 Cookie（oneday_sid + login_oneday_ticket）并创建个人 API Key，可直接对话与每日签到。若窗口没有自动完成，可把 meoo.com 的整行 Cookie 粘贴到下方提交。";
 
 const EXTERNAL_INSTRUCTIONS: &str = "已在新标签页打开 Meoo 官网，请完成阿里云账号登录。登录成功后按 F12 → Network → 点任意 meoo.com 请求 → 复制 Request Headers 里的整行 Cookie（也可在 Application → Cookies → https://meoo.com 里复制 oneday_sid 与 login_oneday_ticket 拼成 `oneday_sid=…; login_oneday_ticket=…`），粘贴到下方「授权码或令牌」输入框提交；插件会自动换好个人 API Key，对话与每日签到都可直接用。";
 

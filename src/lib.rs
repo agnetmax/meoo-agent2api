@@ -74,7 +74,7 @@ fn metadata() -> Value {
             {
                 "kind": "browser",
                 "button": "网页登录",
-                "hint": "Meoo 网页登录：桌面内嵌窗口完成阿里云登录后自动换取 meoo.com 网页 Cookie 并创建个人 API Key；浏览器 / 手机面板可在外置浏览器登录后把 meoo.com 整行 Cookie 粘贴到手动回调框（或「导入凭据文本」）提交，同样自动创建 API Key，对话与每日签到都可直接用。"
+                "hint": "Meoo 网页登录（需主程序 3.7.6+）：桌面内嵌窗口完成阿里云登录后，由宿主自动捕获 meoo.com 网页 Cookie（oneday_sid + login_oneday_ticket）并创建个人 API Key；浏览器 / 手机面板可在外置浏览器登录后把 meoo.com 整行 Cookie 粘贴到手动回调框（或「导入凭据文本」）提交，同样自动创建 API Key，对话与每日签到都可直接用。"
             },
             {
                 "kind": "token",
@@ -114,7 +114,7 @@ fn metadata() -> Value {
         "refusal_markers": [],
         "default_models": []
     });
-    attach(
+    let mut meta = attach(
         meta,
         vec![class("auth", &[401], &["meoo_auth"])],
         vec![
@@ -147,7 +147,11 @@ fn metadata() -> Value {
                 "account",
             ),
         ],
-    )
+    );
+    meta["error_semantics"] = json!([
+        { "semantic": "relogin_required", "codes": ["meoo_auth", "meoo_identity_changed"] }
+    ]);
+    meta
 }
 
 fn auth_methods() -> Value {
@@ -156,7 +160,7 @@ fn auth_methods() -> Value {
             "methodIndex": 0,
             "type": "oauth",
             "label": "Meoo 网页登录（自动保存签到 Cookie）",
-            "instructions": "桌面端：在内嵌官方登录窗口完成 Meoo 登录（阿里云账号密码 / 短信验证码 / 扫码），回调由插件自动兑换 meoo.com 网页 Cookie 并创建个人 API Key，对话与每日签到都能直接用。浏览器 / 手机面板：会打开系统浏览器登录 Meoo，登录成功后按 F12 → Network → 点任意 meoo.com 请求 → 复制 Request Headers 的整行 Cookie（含 oneday_sid 与 login_oneday_ticket），粘贴到下方「授权码或令牌」输入框提交即可。",
+            "instructions": "桌面端：在内嵌官方登录窗口完成 Meoo 登录（阿里云账号密码 / 短信验证码 / 扫码），登录成功后宿主会自动捕获 meoo.com 网页 Cookie（oneday_sid + login_oneday_ticket）并创建个人 API Key，对话与每日签到都能直接用。浏览器 / 手机面板：会打开系统浏览器登录 Meoo，登录成功后按 F12 → Network → 点任意 meoo.com 请求 → 复制 Request Headers 的整行 Cookie（含 oneday_sid 与 login_oneday_ticket），粘贴到下方「授权码或令牌」输入框提交即可。",
             "prompts": [
                 { "key": "name", "type": "text", "label": "备注名", "optional": true },
                 { "key": "projectUrlId", "type": "text", "label": "项目 urlId（可选，多项目时指定）", "optional": true }
@@ -288,6 +292,12 @@ mod tests {
         assert_eq!(meta["capabilities"]["refresh"], false);
         assert_eq!(meta["capabilities"]["model_refresh"], true);
         assert_eq!(meta["capabilities"]["refresh_uses_account"], true);
+        assert_eq!(meta["error_semantics"][0]["semantic"], "relogin_required");
+        assert!(meta["error_semantics"][0]["codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|code| code == "meoo_auth"));
         assert_eq!(meta["login_methods"][0]["kind"], "browser");
         assert!(meta["login_methods"][0]["hint"]
             .as_str()
