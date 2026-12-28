@@ -1,6 +1,6 @@
 //! Meoo 官方 OAuth（Authorization Code + PKCE S256，公开客户端 + 本机回调）。
 //!
-//! 与官方 CLI（@aliyun-meoo/cli 0.5.8 `dist/lib/oauth.js`）一致：
+//! 与官方 CLI（@aliyun-meoo/cli 0.5.9 `dist/lib/oauth.js`，OAuth 部分与 0.5.8 相同）一致：
 //! - 授权：`GET https://meoo.com/oauth/authorize?client_id=…&redirect_uri=…&response_type=code&scope=…&state=…&code_challenge=…&code_challenge_method=S256`
 //! - 换码：`POST https://meoo.com/oauth/token`（表单，公开客户端无 client_secret）
 //! - 续期：`POST https://meoo.com/oauth/token` `grant_type=refresh_token`；刷新令牌每次轮换，
@@ -600,11 +600,18 @@ fn callback_code(params: &Value, state: &Value) -> Result<CallbackCode> {
 /// 用新换到的 OAuth 访问令牌探测 Agent OpenAPI 是否能通过 scope 校验。
 ///
 /// 官方 CLI 公开客户端只批了 `cli.compat`；若 Meoo 不允许该令牌调用
-/// `/open/v1/projects/{id}/agent/*`（需要 agent.run / agent.read），
+/// `/open/v1/agent/capabilities`（需要 agent.run / agent.read），
 /// 在登录阶段就明确告知，避免保存一个“能登录却不能对话”的账号。
-fn probe_agent_scope(access: &str, project: &str) -> Result<()> {
-    let path = endpoints::capabilities_path(project);
-    match client::get_data(access, "", "GET", &path, None, "检查 Meoo 授权范围", 20_000) {
+fn probe_agent_scope(access: &str) -> Result<()> {
+    match client::get_data(
+        access,
+        "",
+        "GET",
+        endpoints::CAPABILITIES_PATH,
+        None,
+        "检查 Meoo 授权范围",
+        20_000,
+    ) {
         Ok(_) => Ok(()),
         Err(error) => {
             let lower = error.message.to_ascii_lowercase();
@@ -656,7 +663,7 @@ fn exchange_and_build(state: &Value, code: &str) -> Result<Value> {
     let identity_project = account::scalar(&ident, &["project_url_id", "projectUrlId"]);
     let explicit = state["project_url_id"].as_str().unwrap_or("");
     let project_url_id = project::resolve(&token.access, explicit, &identity_project)?;
-    probe_agent_scope(&token.access, &project_url_id)?;
+    probe_agent_scope(&token.access)?;
     let mut name = state["name"]
         .as_str()
         .map(|name| account::clean(name, 80))

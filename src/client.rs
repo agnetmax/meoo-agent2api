@@ -4,7 +4,7 @@
 //! ```text
 //! Content-Type: application/json
 //! X-Meoo-Client: cli
-//! X-Meoo-CLI-Version: 0.5.8
+//! X-Meoo-CLI-Version: 0.5.9
 //! X-Meoo-Request-Id: cli_req_<uuid v4>
 //! Authorization: Bearer <apiKey>
 //! OneDay-App-Id: <projectUrlId>       # 仅当有项目上下文
@@ -192,12 +192,18 @@ pub fn api_error(reply: &HttpReply, action: &str) -> Error {
     } else {
         502
     };
+    let project_frozen = status == 403
+        && (upstream.eq_ignore_ascii_case("project_frozen") || detail.contains("冻结"));
     let scope_limited = status == 403
         && (detail.to_ascii_lowercase().contains("scope")
             || upstream.to_ascii_lowercase().contains("scope"));
-    let message = if scope_limited {
+    let message = if project_frozen {
         format!(
-            "Meoo {action}失败：当前登录凭据的授权范围不足（{detail}）。官方 CLI 公开客户端只被允许申请 cli.compat 权限；网页授权登录请确认授权页未报 scope 错误，若仍不足请重新进行「网页设备授权登录」，或改用 meoo.com → 设置 → API 密钥 创建的 API Key"
+            "Meoo {action}失败：{detail}。当前 Meoo 应用处于冻结状态，请打开 https://meoo.com 工作台解冻该应用后再试（不是 API Key 或协议问题）"
+        )
+    } else if scope_limited {
+        format!(
+            "Meoo {action}失败：当前登录凭据的授权范围不足（{detail}）。Agent 对话与模型目录需要 agent.run / agent.read 权限；请重新进行「网页设备授权登录」，或到 meoo.com → 设置 → API 密钥 创建包含 agent.run、agent.read 的 API Key"
         )
     } else if status == 401
         || matches!(
@@ -219,11 +225,15 @@ pub fn api_error(reply: &HttpReply, action: &str) -> Error {
     } else {
         format!("Meoo {action}失败（HTTP {status}）：{detail}")
     };
-    let code = match status {
-        401 => "meoo_auth",
-        403 => "meoo_forbidden",
-        429 => "meoo_rate_limited",
-        _ => "meoo_upstream",
+    let code = if project_frozen {
+        "meoo_project_frozen"
+    } else {
+        match status {
+            401 => "meoo_auth",
+            403 => "meoo_forbidden",
+            429 => "meoo_rate_limited",
+            _ => "meoo_upstream",
+        }
     };
     Error::http(status, message).with_code(code)
 }

@@ -3,7 +3,8 @@
 //! ── 上游是什么 ────────────────────────────────────────────────
 //! Meoo 是阿里系的应用构建 Agent。官方 OpenAPI（`https://meoo.com/open/v1`）用
 //! API Key（`meoo_ak_`）操作项目里的 Agent：`POST .../agent/runs` 启动/续接一次
-//! Run，`GET .../agent/runs/{run_id}/events` 订阅具名 SSE 事件流；控制面
+//! Run，`GET .../agent/runs/{run_id}/events` 订阅具名 SSE 事件流；全局
+//! `GET /open/v1/agent/capabilities` 提供模型与性能档位目录；控制面
 //! `/open/v1/cli-compat/...` 提供身份、项目、积分与每日登录权益。
 //!
 //! ── 能力 ─────────────────────────────────────────────────────
@@ -22,7 +23,7 @@
 //! - 原客户端每轮只发新消息 + 会话标识续接（Web 是 taskId，OpenAPI 是 conversation_id）。
 //!   本插件在宿主会话态里保存 `conversation_id`：同一会话后续轮次只发最新用户消息
 //!   并带上它；首轮或会话失效时把完整历史折叠成一条消息新建会话。
-//! - 控制面 / Agent OpenAPI 请求头与官方 CLI（@aliyun-meoo/cli 0.5.8）一致：
+//! - 控制面 / Agent OpenAPI 请求头与官方 CLI（@aliyun-meoo/cli 0.5.9）一致：
 //!   `X-Meoo-Client: cli`、`X-Meoo-CLI-Version`、`X-Meoo-Request-Id: cli_req_<uuid>`、
 //!   `OneDay-App-Id: <projectUrlId>`；启动 Run 带 `Idempotency-Key`。
 //! - 每日签到走原 Web 前端链路 `GET /api/mc/entitlement/init`：网页 Cookie

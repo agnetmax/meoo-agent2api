@@ -11,7 +11,7 @@ pub const PROVIDER_ID: &str = "meoo";
 pub const BASE: &str = "https://meoo.com";
 
 /// 官方 CLI（@aliyun-meoo/cli）版本，原样放进 `X-Meoo-CLI-Version`。
-pub const CLI_VERSION: &str = "0.5.8";
+pub const CLI_VERSION: &str = "0.5.9";
 
 /// 网页端 Chromium 指纹（与 meoo.com 网页请求一致）。
 pub const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
@@ -53,10 +53,9 @@ pub const DEVICE_SESSION_PATH: &str = "/api/v1/cli/auth/session";
 /// 需要 `oneday_sid` + `login_oneday_ticket` Cookie）。
 pub const DEVICE_APPROVE_PATH: &str = "/api/v1/cli/auth/approve";
 
-/// OpenAPI：Agent 能力（模型 / 性能档位 / 默认值）。
-pub fn capabilities_path(project: &str) -> String {
-    format!("/open/v1/projects/{}/agent/capabilities", encode_segment(project))
-}
+/// OpenAPI：Agent 能力（模型 / 可用状态 availability / 性能档位 / 默认值）。
+/// 新协议为全局接口，不需要项目 ID，创建项目前也能查询。
+pub const CAPABILITIES_PATH: &str = "/open/v1/agent/capabilities";
 
 /// OpenAPI：启动或续接一次 Agent Run。
 pub fn runs_path(project: &str) -> String {
@@ -120,9 +119,7 @@ mod tests {
             run_events_path("demo", "run_01"),
             "/open/v1/projects/demo/agent/runs/run_01/events"
         );
-        assert_eq!(
-            capabilities_path("demo"),
-            "/open/v1/projects/demo/agent/capabilities"
-        );
+        assert_eq!(CAPABILITIES_PATH, "/open/v1/agent/capabilities");
+        assert_eq!(CLI_VERSION, "0.5.9");
     }
 }

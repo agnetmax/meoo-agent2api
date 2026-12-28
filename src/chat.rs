@@ -376,7 +376,8 @@ fn prepare(body: &Value, wire_model: &str, continuing: bool) -> Result<Prepared>
         body["model"].as_str().unwrap_or("").trim()
     };
     let (base_model, tier) = split_model(raw_model);
-    let model = if base_model.is_empty() || base_model.eq_ignore_ascii_case("auto") {
+    // 新协议支持显式传 model=auto；只有调用方没指定模型时才省略，走服务端默认值。
+    let model = if base_model.is_empty() {
         None
     } else {
         Some(base_model)
@@ -446,6 +447,11 @@ fn post_run(api_key: &str, project_id: &str, request: &Value, idempotency_key: &
         client::JSON_LIMIT,
     )?;
     if !reply.is_success() {
+        if reply.status == 403 {
+            if let Some(message) = project::frozen_notice(api_key, project_id) {
+                return Err(Error::http(403, message).with_code("meoo_project_frozen"));
+            }
+        }
         return Err(client::api_error(&reply, "启动 Agent 运行"));
     }
     Ok(client::envelope_data(&reply.body))
@@ -910,9 +916,10 @@ pub fn forward(params: &mut Value) -> Result<()> {
     let mut output = Output::new(&model_label)?;
     let result = run(
         &body,
+        &record,
         &api_key,
         &account_id,
-        &project_id,
+        project_id,
         &wire_model,
         &mut output,
     );
@@ -924,22 +931,36 @@ pub fn forward(params: &mut Value) -> Result<()> {
 
 fn run(
     body: &Value,
+    record: &Value,
     api_key: &str,
     account_id: &str,
-    project_id: &str,
+    mut project_id: String,
     wire_model: &str,
     output: &mut Output,
 ) -> Result<()> {
-    let mut stored = stored_conversation(account_id, project_id);
+    let mut stored = stored_conversation(account_id, &project_id);
     let mut prepared = prepare(body, wire_model, stored.is_some())?;
-    let idempotency_key = format!("a2a_{}", client::uuid_v4()?.replace('-', ""));
+    let mut idempotency_key = format!("a2a_{}", client::uuid_v4()?.replace('-', ""));
     let mut recovered_not_found = false;
     let mut recovered_conflict = false;
+    let mut recovered_frozen = false;
 
     let started = loop {
         let request = build_run_body(&prepared, stored.as_deref());
-        match post_run(api_key, project_id, &request, &idempotency_key) {
+        match post_run(api_key, &project_id, &request, &idempotency_key) {
             Ok(data) => break data,
+            Err(error)
+                if error.code.as_deref() == Some("meoo_project_frozen") && !recovered_frozen =>
+            {
+                // 当前项目被 Meoo 冻结：自动新建一个活跃项目并切换保存，再按新会话重试本轮。
+                recovered_frozen = true;
+                project_id = project::switch_from_frozen(record, &project_id, api_key)?;
+                idempotency_key = format!("a2a_{}", client::uuid_v4()?.replace('-', ""));
+                clear_conversation();
+                stored = None;
+                prepared = prepare(body, wire_model, false)?;
+                continue;
+            }
             Err(error) if error.status == Some(404) && stored.is_some() && !recovered_not_found => {
                 // 复话的 conversation_id 已不存在（被删 / 不属于本项目）：清掉旧会话，按完整历史新建。
                 recovered_not_found = true;
@@ -950,7 +971,7 @@ fn run(
             }
             Err(error) if error.status == Some(409) && !recovered_conflict => {
                 recovered_conflict = true;
-                if recover_conflict(api_key, project_id, stored.as_deref()) {
+                if recover_conflict(api_key, &project_id, stored.as_deref()) {
                     continue;
                 }
                 return Err(Error::http(
@@ -975,12 +996,12 @@ fn run(
         && conversation_id.len() <= 256
         && !conversation_id.chars().any(char::is_control)
     {
-        persist_conversation(account_id, project_id, &conversation_id);
+        persist_conversation(account_id, &project_id, &conversation_id);
     }
 
     let mut drive = Drive {
         api_key,
-        project_id,
+        project_id: &project_id,
         run_id,
         output,
         authoritative: String::new(),
@@ -1055,6 +1076,22 @@ mod tests {
 
         let continuing = prepare(&body, "", true).unwrap();
         assert_eq!(continuing.message, "第二问");
+    }
+
+    #[test]
+    fn sends_auto_as_explicit_model() {
+        let body = json!({
+            "model": "auto@fast",
+            "messages": [{ "role": "user", "content": "你好" }]
+        });
+        let prepared = prepare(&body, "", false).unwrap();
+        assert_eq!(prepared.model.as_deref(), Some("auto"));
+        assert_eq!(prepared.tier.as_deref(), Some("fast"));
+
+        let unset = json!({ "messages": [{ "role": "user", "content": "你好" }] });
+        let prepared = prepare(&unset, "", false).unwrap();
+        assert!(prepared.model.is_none());
+        assert!(prepared.tier.is_none());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! Agent OpenAPI 的路径参数 `project_id` 就是项目 urlId（如 `event-signup-demo`）。
 //! 多项目且未指定时必须报错列出来，不能悄悄挑一个。
 
-use agent2api_wasm_sdk::{json, Error, Result, Value};
+use agent2api_wasm_sdk::{self as sdk, json, AccountLock, Error, Result, Value};
 
 use crate::{account, client, endpoints};
 
@@ -11,6 +11,7 @@ use crate::{account, client, endpoints};
 pub struct Project {
     pub url_id: String,
     pub name: String,
+    pub status: String,
 }
 
 /// 读取账号下的项目列表（最多 50 个）。
@@ -41,7 +42,12 @@ pub fn list(api_key: &str) -> Result<Vec<Project>> {
             continue;
         }
         let name = account::clean(&account::text(row, &["name", "title"]), 80);
-        projects.push(Project { url_id, name });
+        let status = account::clean(&account::text(row, &["status"]), 32);
+        projects.push(Project {
+            url_id,
+            name,
+            status,
+        });
         if projects.len() >= 200 {
             break;
         }
@@ -49,12 +55,18 @@ pub fn list(api_key: &str) -> Result<Vec<Project>> {
     Ok(projects)
 }
 
+fn is_frozen(project: &Project) -> bool {
+    project.status.eq_ignore_ascii_case("frozen")
+}
+
+/// 只在非冻结项目中挑选；冻结项目直接跳过，若没有可用项目则交由 create() 新建。
 fn pick_existing(projects: Vec<Project>) -> Result<Option<String>> {
-    if projects.len() == 1 {
-        return Ok(Some(projects[0].url_id.clone()));
+    let active: Vec<Project> = projects.into_iter().filter(|item| !is_frozen(item)).collect();
+    if active.len() == 1 {
+        return Ok(Some(active[0].url_id.clone()));
     }
-    if projects.len() > 1 {
-        let names = projects
+    if active.len() > 1 {
+        let names = active
             .iter()
             .take(5)
             .map(|item| {
@@ -69,8 +81,8 @@ fn pick_existing(projects: Vec<Project>) -> Result<Option<String>> {
         return Err(Error::http(
             400,
             format!(
-                "该 API Key 下有多个 Meoo 项目：{names}；请在登录表单的「项目 urlId」里填写要使用的项目（例如 {}）",
-                projects[0].url_id
+                "该 API Key 下有多个可用的 Meoo 项目：{names}；请在登录表单的「项目 urlId」里填写要使用的项目（例如 {}）",
+                active[0].url_id
             ),
         ));
     }
@@ -80,7 +92,11 @@ fn pick_existing(projects: Vec<Project>) -> Result<Option<String>> {
 /// 没有可用项目时自动创建（与原 CLI 一致：先带项目名，不行再空对象）。
 fn create(api_key: &str) -> Result<String> {
     let mut last_error = String::new();
-    let candidates = [json!({ "name": "AI 服务" }), json!({})];
+    let candidates = [
+        json!({ "name": "AI 服务", "type": "create-desktop" }),
+        json!({ "name": "AI 服务" }),
+        json!({}),
+    ];
     for body in candidates {
         match client::get_data(
             api_key,
@@ -173,4 +189,149 @@ pub fn project_of(api_key: &str, secret: &Value) -> Result<String> {
         return Ok(identity_project);
     }
     pick_or_create(api_key)
+}
+
+fn frozen_message(projects: &[Project], project_id: &str) -> Option<String> {
+    let project = projects
+        .iter()
+        .find(|item| item.url_id.eq_ignore_ascii_case(project_id))?;
+    if !project.status.eq_ignore_ascii_case("frozen") {
+        return None;
+    }
+    let label = if project.name.is_empty() || project.name == project.url_id {
+        format!("（{}）", project.url_id)
+    } else {
+        format!("「{}」（{}）", project.name, project.url_id)
+    };
+    Some(format!(
+        "Meoo 应用{label}已被冻结，当前无法对话。请打开 https://meoo.com 工作台，点击该应用的「解冻」（账号有可用解冻额度时即可恢复），然后重试。此问题不是 API Key 或协议问题，无需重新登录"
+    ))
+}
+
+/// 对话/API 返回 403 时核对项目是否处于冻结状态（Meoo 免费额度/订阅策略会冻结应用）。
+pub fn frozen_notice(api_key: &str, project_id: &str) -> Option<String> {
+    let projects = list(api_key).ok()?;
+    frozen_message(&projects, project_id)
+}
+
+/// 项目被冻结时自动新建一个活跃项目，并把账号里的 projectUrlId 持久化切换过去。
+///
+/// 整个过程在账号锁内完成：并发请求先后触发冻结时，后来者会看到 projectUrlId
+/// 已被前一个请求换成新项目，直接复用它，不会重复建项目。
+pub fn switch_from_frozen(record: &Value, frozen_project: &str, api_key: &str) -> Result<String> {
+    let _lock = AccountLock::acquire()?;
+    let current = account::current()?;
+    if current["id"] != record["id"] || current["identity"] != record["identity"] {
+        return Err(Error::http(409, "Meoo 账号已切换，未自动创建新项目")
+            .with_code("account_changed"));
+    }
+    let mut secret = current["secret"].clone();
+    let stored = account::scalar(&secret, &["projectUrlId", "project_url_id"]);
+    if !stored.is_empty() && !stored.eq_ignore_ascii_case(frozen_project) {
+        return Ok(stored);
+    }
+
+    let new_id = create(api_key).map_err(|error| {
+        let status = error.status.unwrap_or(502);
+        let mut wrapped = Error::http(
+            status,
+            format!("Meoo 当前项目已冻结，自动创建新项目失败：{}", error.message),
+        );
+        if let Some(code) = error.code {
+            wrapped = wrapped.with_code(code);
+        }
+        wrapped
+    })?;
+
+    if let Ok(projects) = list(api_key) {
+        if projects
+            .iter()
+            .find(|item| item.url_id.eq_ignore_ascii_case(&new_id))
+            .is_some_and(is_frozen)
+        {
+            return Err(Error::http(
+                503,
+                "Meoo 自动创建的新项目仍处于冻结状态，请到 meoo.com 工作台解冻项目后再试",
+            )
+            .with_code("meoo_project_frozen"));
+        }
+    }
+
+    secret["projectUrlId"] = json!(new_id.clone());
+    if secret.get("project_url_id").is_some() {
+        secret["project_url_id"] = json!(new_id.clone());
+    }
+    let updated = sdk::host(
+        "account.update",
+        json!({
+            "expect": current,
+            "secret": secret,
+            "public": account::view(&secret),
+        }),
+    )?;
+    if updated["updated"] != true {
+        return Err(Error::http(
+            409,
+            "Meoo 账号信息已变化，未能保存自动创建的新项目，请重试",
+        )
+        .with_code("account_changed"));
+    }
+    Ok(new_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(url_id: &str, name: &str, status: &str) -> Project {
+        Project {
+            url_id: url_id.to_string(),
+            name: name.to_string(),
+            status: status.to_string(),
+        }
+    }
+
+    #[test]
+    fn reports_frozen_project() {
+        let projects = vec![
+            project("active-app", "正常应用", "active"),
+            project("frozen-app", "新项目", "FROZEN"),
+        ];
+        let message = frozen_message(&projects, "frozen-app").expect("应识别冻结项目");
+        assert!(message.contains("新项目"));
+        assert!(message.contains("frozen-app"));
+        assert!(message.contains("解冻"));
+        assert!(message.contains("无需重新登录"));
+        assert!(frozen_message(&projects, "active-app").is_none());
+        assert!(frozen_message(&projects, "missing-app").is_none());
+    }
+
+    #[test]
+    fn picks_active_projects_and_skips_frozen() {
+        let only_active = vec![
+            project("old-frozen", "旧项目", "frozen"),
+            project("live-app", "可用项目", "active"),
+        ];
+        assert_eq!(
+            pick_existing(only_active).unwrap(),
+            Some("live-app".to_string())
+        );
+        let all_frozen = vec![project("old-frozen", "旧项目", "frozen")];
+        assert_eq!(pick_existing(all_frozen).unwrap(), None);
+    }
+
+    #[test]
+    fn reports_multiple_active_projects() {
+        let projects = vec![
+            project("live-a", "项目 A", "active"),
+            project("frozen-b", "项目 B", "frozen"),
+            project("live-c", "项目 C", "active"),
+        ];
+        let error = pick_existing(projects).unwrap_err();
+        assert_eq!(error.status, Some(400));
+        let message = error.message;
+        assert!(message.contains("live-a"));
+        assert!(message.contains("live-c"));
+        assert!(!message.contains("frozen-b"));
+    }
 }
