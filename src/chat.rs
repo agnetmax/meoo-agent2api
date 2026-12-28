@@ -943,18 +943,32 @@ fn run(
     let mut idempotency_key = format!("a2a_{}", client::uuid_v4()?.replace('-', ""));
     let mut recovered_not_found = false;
     let mut recovered_conflict = false;
-    let mut recovered_frozen = false;
+    let mut recovered_project = false;
 
     let started = loop {
         let request = build_run_body(&prepared, stored.as_deref());
         match post_run(api_key, &project_id, &request, &idempotency_key) {
             Ok(data) => break data,
             Err(error)
-                if error.code.as_deref() == Some("meoo_project_frozen") && !recovered_frozen =>
+                if error.code.as_deref() == Some("meoo_project_frozen") && !recovered_project =>
             {
-                // 当前项目被 Meoo 冻结：自动新建一个活跃项目并切换保存，再按新会话重试本轮。
-                recovered_frozen = true;
-                project_id = project::switch_from_frozen(record, &project_id, api_key)?;
+                // 当前项目被 Meoo 冻结：自动切换到已有活跃项目（没有则新建）并重试本轮。
+                recovered_project = true;
+                project_id = project::recover(record, &project_id, api_key)?;
+                idempotency_key = format!("a2a_{}", client::uuid_v4()?.replace('-', ""));
+                clear_conversation();
+                stored = None;
+                prepared = prepare(body, wire_model, false)?;
+                continue;
+            }
+            Err(error)
+                if error.status == Some(404)
+                    && !recovered_project
+                    && project::is_missing(api_key, &project_id) =>
+            {
+                // 保存的项目已被删除 / 清空：自动切到已有活跃项目或新建项目，再按完整历史重试。
+                recovered_project = true;
+                project_id = project::recover(record, &project_id, api_key)?;
                 idempotency_key = format!("a2a_{}", client::uuid_v4()?.replace('-', ""));
                 clear_conversation();
                 stored = None;
@@ -968,6 +982,17 @@ fn run(
                 stored = None;
                 prepared = prepare(body, wire_model, false)?;
                 continue;
+            }
+            Err(error) if error.status == Some(404) => {
+                // 不把上游 404 直接透给宿主，否则宿主会误判成“上游不认识这个模型名”。
+                return Err(Error::http(
+                    502,
+                    format!(
+                        "Meoo 启动 Agent 运行失败：项目或会话资源不存在（{}）。已尝试自动切换可用项目仍未恢复，请稍后重试或重新登录刷新项目",
+                        error.message
+                    ),
+                )
+                .with_code("meoo_project_not_found"));
             }
             Err(error) if error.status == Some(409) && !recovered_conflict => {
                 recovered_conflict = true;

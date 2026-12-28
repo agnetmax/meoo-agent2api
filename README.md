@@ -2,9 +2,9 @@
 
 把阿里系应用构建 Agent **Meoo（秒悟，meoo.com）** 接入 Agent2API：**网页登录**（桌面内嵌窗口由宿主声明式自动捕获 meoo.com 网页 Cookie，浏览器/手机面板粘贴网页 Cookie，均自动创建个人 `meoo_ak_` API Key，对话与每日签到都可用），或粘贴 `meoo_ak_` API Key + 网页 Cookie / 凭据文本；外置浏览器的**网页设备授权登录**作为仅 API Key 的备用方式。之后在 Agent2API 里直接用 Meoo 的模型与 Agent 对话（按原客户端会话续接）、查看模型与性能档位目录、积分用量，并用网页 Cookie 领取每日登录积分。
 
-- 插件包：`dist/meoo-agent2api-0.1.5-wasm32-unknown-unknown.zip`（257,036 字节）
-  SHA256：`969b73a7faf4af57fd7e44ee5830cd3ddf1c3dfcfe185114ba85fee4f54bd496`
-- 插件 ID：`meoo-agent2api`　provider：`meoo`　版本：**0.1.5**　许可：AGPL-3.0-only　最低主程序：**Agent2API 3.7.6+**（`login.webview-capture.v1`）
+- 插件包：`dist/meoo-agent2api-0.1.6-wasm32-unknown-unknown.zip`（257,471 字节）
+  SHA256：`f2a73489b5ec293dd6a2767bf2193bdb0acdc744841bdd32216ff7698ba561e4`
+- 插件 ID：`meoo-agent2api`　provider：`meoo`　版本：**0.1.6**　许可：AGPL-3.0-only　最低主程序：**Agent2API 3.7.6+**（`login.webview-capture.v1`）
   （开发期包 id 为 `agent2api-wasm-meoo`；因 Agent2API 社区收录清单禁止占用官方前缀 `agent2api-wasm-`，发布版改为 `meoo-agent2api`，provider id 不变）
 - 形态：Agent2API 标准 **Provider Plugin（Rust → WASM，wasm32-unknown-unknown）**，符合 [官方插件开发文档](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md) 与 [Agent2Providers 编写指南](https://github.com/ProvidersPlugin/Agent2Providers/blob/main/docs/writing-provider-plugin.md)
 - 上游：`https://meoo.com`（`wasm.json` 只声明这一个源）
@@ -12,7 +12,7 @@
 ## 导入
 
 Agent2API → 插件 → 更多操作 → 从文件安装，选择：
-`dist/meoo-agent2api-0.1.5-wasm32-unknown-unknown.zip`
+`dist/meoo-agent2api-0.1.6-wasm32-unknown-unknown.zip`
 
 也可用自定义插件源（见下方「发布与收录」）或 GitHub 仓库直装 `agnetmax/meoo-agent2api`。
 
@@ -43,7 +43,7 @@ Agent2API → 插件 → 更多操作 → 从文件安装，选择：
 - **模型与性能档位目录**：`GET /open/v1/agent/capabilities` 全局接口在线刷新（无需项目 ID，建项目前也能查）；按 `models[].availability` 只保留 `available` 模型（`locked` / `unknown` 不展示，旧响应无该字段时兼容保留），支持 `auto`，按 `speed_tier` 展开模型；若上游默认模型不可用，自动把同档位首个可用模型标为默认。
 - **积分用量**：`/open/v1/cli-compat/account/points` 与 `entitlement`。
 - **每日签到**：用账号绑定的网页 Cookie 调原 Web 前端链路 `GET /api/mc/entitlement/init` 领取每日登录积分，以接口回执确认到账（「Meoo 网页登录」账号自动带 Cookie；API Key 账号需填 Cookie；设备授权备用方式不含 Cookie，无法自动签到）。
-- **项目冻结自动处理**：启动对话遇到 Meoo `project_frozen` / 项目状态为 `frozen` 时，自动调用控制面新建一个活跃项目（`{name:"AI 服务", type:"create-desktop"}`），把新 `projectUrlId` 写回账号并立即重试本轮对话；登录/解析项目时也会跳过冻结项目，全部冻结时自动新建；只有新建失败才返回 `meoo_project_frozen`。
+- **项目冻结 / 删除自动处理**：启动对话遇到 Meoo `project_frozen` / 项目状态为 `frozen` 或项目已被删除（404 `not_found`）时，自动切换到账号下已有的活跃项目（没有则调用控制面新建 `{name:"AI 服务", type:"create-desktop"}`），把新 `projectUrlId` 写回账号并立即重试本轮对话；登录/解析项目时也会跳过冻结项目，全部冻结时自动新建；只有恢复失败才返回 `meoo_project_frozen` / `meoo_project_not_found`。
 - **错误归因**：401 → `meoo_auth`，403 → `meoo_forbidden`（含 scope 不足提示；应用被冻结时识别为 `meoo_project_frozen`），429 → `meoo_rate_limited`（按受限规则冷却并切换账号）；`provider.info` 顶层声明 `error_semantics.relogin_required = [meoo_auth, meoo_identity_changed]`，API Key 失效时宿主会把账号标为需重新登录并跳过查额重试/预热。
 
 ## 公开视图（踩坑记录）
@@ -64,25 +64,26 @@ cargo build --release --target wasm32-unknown-unknown
 
 `Cargo.toml` 通过 Git 引用 `https://github.com/ProvidersPlugin/Agent2Providers`（`branch = "main"`）的 `agent2api-wasm-sdk`；`build.sh` 会把 `pack.json`、`wasm.json`、`meoo.wasm`、`assets/` 放到 ZIP 根层级并写出同名 `.sha256`。
 
-单测（host 目标）：`cargo test`（51 项）。0.1.4 起插件最低要求主程序 **3.7.6+**；SDK 仍从 `Agent2Providers` `main` 分支引用（宿主侧新能力不依赖 beta SDK 才能编译）。
+单测（host 目标）：`cargo test`（52 项）。0.1.4 起插件最低要求主程序 **3.7.6+**；SDK 仍从 `Agent2Providers` `main` 分支引用（宿主侧新能力不依赖 beta SDK 才能编译）。
 
 ## 发布与收录
 
+- **版本 0.1.6**（2026-12-28）：修复项目已被删除/清理后启动 Run 返回 404 `not_found`「资源不存在」被宿主误判为「上游不认识这个模型名」的问题 —— 404 时检查项目列表，若项目缺失则自动切到账号下已有活跃项目（没有则新建）、写回新 `projectUrlId` 并重试本轮对话；无法恢复时改为返回明确的上游错误 `meoo_project_not_found`，不再把 404 透传给宿主做模型名归因；冻结项目同样优先复用已有活跃项目，避免重复建项目。
 - **版本 0.1.5**（2026-12-28）：适配 Meoo Agent 协议更新 —— 模型目录切到全局 `GET /open/v1/agent/capabilities`（不再依赖项目 ID，新账号无项目也能刷新），按 `availability` 只暴露 `available` 模型（过滤 `locked` / `unknown`），恢复 `auto` 模型并支持显式传 `model=auto`，默认模型被锁时回退同档位首个可用模型；`X-Meoo-CLI-Version` 升至 `0.5.9`，scope 不足错误提示改为引导 `agent.run` / `agent.read`。同时处理 Meoo 项目冻结：识别 `project_frozen` / 冻结类 403 后自动新建活跃项目（`{name:"AI 服务", type:"create-desktop"}`）、把新 `projectUrlId` 写回账号并重试本轮对话，登录解析项目跳过冻结项目，创建失败才返回 `meoo_project_frozen`。
 - **版本 0.1.4**（2026-12-27）：接入 Agent2API 3.7.6+ 开放的声明式内置浏览器抓登录 `login.webview-capture.v1`（桌面端从真实内嵌窗口自动抓取 `oneday_sid` + `login_oneday_ticket`，无需依赖回调 URL 拦截），补充 `provider.info.error_semantics`（`meoo_auth` / `meoo_identity_changed` → `relogin_required`），并在 `pack.json` 声明 `min_app_version: 3.7.6`。
 - **版本 0.1.3**（2026-12-22）：将 `capabilities.refresh_uses_account` 修正为 `true`，模型目录按账号/项目刷新，获取模型弹窗正确显示账号来源。
 - **版本 0.1.2**（2026-12-20）：修复 0.1.1 网页登录在浏览器/手机面板报「需要宿主桌面内嵌登录窗口」以及桌面端不会自动捕获 Cookie 的问题 —— 改为阿里云 SSO 回调（`/aliyunLogin`）由插件自己换 `Set-Cookie` 网页 Cookie；外置浏览器模式支持粘贴整行 Cookie；移除 `login.callback.v1` 避免宿主拒绝原始回调/Cookie；补 `sessions.v1` 并把登录上下文存入宿主 session（不再依赖 start 阶段不存在的 login flow 状态）。
 - **版本 0.1.1**（2026-12-20）：修复网页登录账号无法签到 —— 「Meoo 网页登录」改为宿主内嵌官方登录窗口（`browserMode: plugin` + `sdk::cookie_login`）自动捕获 meoo.com 网页 Cookie，并用 Cookie 自动批准 CLI 授权会话换取 `meoo_ak_` API Key，同一账号同时保存 `apiKey` + `webCookie`；原设备授权登录保留为 methodIndex 3 备用入口。（0.1.2 已修复其依赖宿主硬编码捕获 Cookie 与 external 模式报错的问题。）
 - **版本 0.1.0**（2026-12-19 首个公开版本）：网页设备授权登录 / API Key / 凭据文本导入、会话续接、模型目录、积分用量、每日签到。
-- **GitHub**：`https://github.com/agnetmax/meoo-agent2api`，最新 Release `v0.1.5` 附 `meoo-agent2api-0.1.5-wasm32-unknown-unknown.zip` 与同名 `.sha256`，仓库 Topics：`agent2api-plugin`（社区自动收录三件套：根目录清单 + 正式 Release 资产 + Topic）。
-- **Gitee**：`https://gitee.com/agentmax/meoo-agent2api`，最新 Release `v0.1.5` 托管同一资产。
+- **GitHub**：`https://github.com/agnetmax/meoo-agent2api`，最新 Release `v0.1.6` 附 `meoo-agent2api-0.1.6-wasm32-unknown-unknown.zip` 与同名 `.sha256`，仓库 Topics：`agent2api-plugin`（社区自动收录三件套：根目录清单 + 正式 Release 资产 + Topic）。
+- **Gitee**：`https://gitee.com/agentmax/meoo-agent2api`，最新 Release `v0.1.6` 托管同一资产。
 - **自定义插件源**：Agent2API → 插件 → 插件设置 → 插件源，填
   `https://gitee.com/agentmax/agent2api-plugin-source/raw/master/catalog.json`
-  （`catalog.json` 已收录 `meoo-agent2api` 0.1.5）。
+  （`catalog.json` 已收录 `meoo-agent2api` 0.1.6）。
 
 ## 已验证 / 未验证
 
 - 2026-12-19：网页设备授权登录（`/api/v1/cli/auth/session` → `meoo.com/cli/login` → approved 领取 `meoo_ak_` → 保存账号）已用真实 Meoo 账号实测**登录成功**。
 - 设备授权创建会话 / 轮询 pending 的接口形态已实测；OAuth 公开客户端只能批 `cli.compat`、无法调用 Agent OpenAPI 已实测（授权页报错 + 403 探测）。
-- 2026-12-28：真实账号 API 级实测 —— 网页 Cookie 校验、CLI 授权会话换个人 API Key、全局 `/open/v1/agent/capabilities`（6 个可用模型含 `auto`）、新建活跃项目（`AI 服务`，`status: active`）及启动 Run + SSE 收到 `OK` 均成功；冻结项目启动 Run 返回 403 `forbidden`，旧项目级 capabilities 返回 403 `project_frozen`。
+- 2026-12-28：真实账号 API 级实测 —— 网页 Cookie 校验、CLI 授权会话换个人 API Key、全局 `/open/v1/agent/capabilities`（6 个可用模型含 `auto`）、新建活跃项目（`AI 服务`，`status: active`）及启动 Run + SSE 收到 `OK` 均成功；冻结项目启动 Run 返回 403 `forbidden`，旧项目级 capabilities 返回 403 `project_frozen`；已删除的旧项目 ID 启动 Run 复现 404 `not_found`「资源不存在」，而活跃项目上 `auto` / `qwen3.8-flash` / `MiniMax/MiniMax-M3.1-Flash` 均返回 200，非法模型返回 400 `model 不是当前可选模型`。
 - `wasm.json` 的 `verified` 保持 `false`：宿主内完整对话 / 签到 / 模型刷新链路尚未完成真实账号全量验收。

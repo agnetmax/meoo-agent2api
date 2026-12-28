@@ -191,6 +191,23 @@ pub fn project_of(api_key: &str, secret: &Value) -> Result<String> {
     pick_or_create(api_key)
 }
 
+fn first_active_id(projects: &[Project]) -> Option<String> {
+    projects
+        .iter()
+        .find(|item| !is_frozen(item) && !item.url_id.is_empty())
+        .map(|item| item.url_id.clone())
+}
+
+/// 项目列表可成功读取且当前 project_id 已不在列表里（被删除/被清理）视为缺失。
+pub fn is_missing(api_key: &str, project_id: &str) -> bool {
+    match list(api_key) {
+        Ok(projects) => !projects
+            .iter()
+            .any(|item| item.url_id.eq_ignore_ascii_case(project_id)),
+        Err(_) => false,
+    }
+}
+
 fn frozen_message(projects: &[Project], project_id: &str) -> Option<String> {
     let project = projects
         .iter()
@@ -214,46 +231,51 @@ pub fn frozen_notice(api_key: &str, project_id: &str) -> Option<String> {
     frozen_message(&projects, project_id)
 }
 
-/// 项目被冻结时自动新建一个活跃项目，并把账号里的 projectUrlId 持久化切换过去。
+/// 当前项目被冻结或已被删除时，自动切换到账号下已有的活跃项目；没有活跃项目时新建一个，
+/// 并把新 `projectUrlId` 持久化写回账号。
 ///
-/// 整个过程在账号锁内完成：并发请求先后触发冻结时，后来者会看到 projectUrlId
-/// 已被前一个请求换成新项目，直接复用它，不会重复建项目。
-pub fn switch_from_frozen(record: &Value, frozen_project: &str, api_key: &str) -> Result<String> {
+/// 整个过程在账号锁内完成：并发请求先后触发恢复时，后来者会看到 projectUrlId
+/// 已被前一个请求换成可用项目，直接复用它，不会重复建项目。
+pub fn recover(record: &Value, bad_project: &str, api_key: &str) -> Result<String> {
     let _lock = AccountLock::acquire()?;
     let current = account::current()?;
     if current["id"] != record["id"] || current["identity"] != record["identity"] {
-        return Err(Error::http(409, "Meoo 账号已切换，未自动创建新项目")
+        return Err(Error::http(409, "Meoo 账号已切换，未自动切换项目")
             .with_code("account_changed"));
     }
     let mut secret = current["secret"].clone();
     let stored = account::scalar(&secret, &["projectUrlId", "project_url_id"]);
-    if !stored.is_empty() && !stored.eq_ignore_ascii_case(frozen_project) {
+    if !stored.is_empty() && !stored.eq_ignore_ascii_case(bad_project) {
         return Ok(stored);
     }
 
-    let new_id = create(api_key).map_err(|error| {
-        let status = error.status.unwrap_or(502);
-        let mut wrapped = Error::http(
-            status,
-            format!("Meoo 当前项目已冻结，自动创建新项目失败：{}", error.message),
-        );
-        if let Some(code) = error.code {
-            wrapped = wrapped.with_code(code);
-        }
-        wrapped
-    })?;
-
-    if let Ok(projects) = list(api_key) {
-        if projects
-            .iter()
-            .find(|item| item.url_id.eq_ignore_ascii_case(&new_id))
-            .is_some_and(is_frozen)
-        {
-            return Err(Error::http(
-                503,
-                "Meoo 自动创建的新项目仍处于冻结状态，请到 meoo.com 工作台解冻项目后再试",
-            )
-            .with_code("meoo_project_frozen"));
+    let projects = list(api_key).unwrap_or_default();
+    let mut new_id = first_active_id(&projects).unwrap_or_default();
+    let created = new_id.is_empty() || new_id.eq_ignore_ascii_case(bad_project);
+    if created {
+        new_id = create(api_key).map_err(|error| {
+            let status = error.status.unwrap_or(502);
+            let mut wrapped = Error::http(
+                status,
+                format!("Meoo 当前项目不可用，自动新建项目失败：{}", error.message),
+            );
+            if let Some(code) = error.code {
+                wrapped = wrapped.with_code(code);
+            }
+            wrapped
+        })?;
+        if let Ok(latest) = list(api_key) {
+            if latest
+                .iter()
+                .find(|item| item.url_id.eq_ignore_ascii_case(&new_id))
+                .is_some_and(is_frozen)
+            {
+                return Err(Error::http(
+                    503,
+                    "Meoo 自动创建的新项目仍处于冻结状态，请到 meoo.com 工作台解冻项目后再试",
+                )
+                .with_code("meoo_project_frozen"));
+            }
         }
     }
 
@@ -272,7 +294,7 @@ pub fn switch_from_frozen(record: &Value, frozen_project: &str, api_key: &str) -
     if updated["updated"] != true {
         return Err(Error::http(
             409,
-            "Meoo 账号信息已变化，未能保存自动创建的新项目，请重试",
+            "Meoo 账号信息已变化，未能保存自动切换的新项目，请重试",
         )
         .with_code("account_changed"));
     }
@@ -318,6 +340,16 @@ mod tests {
         );
         let all_frozen = vec![project("old-frozen", "旧项目", "frozen")];
         assert_eq!(pick_existing(all_frozen).unwrap(), None);
+    }
+
+    #[test]
+    fn recovery_prefers_existing_active_project() {
+        let projects = vec![
+            project("deleted-or-frozen", "旧项目", "frozen"),
+            project("live-app", "可用项目", "active"),
+        ];
+        assert_eq!(first_active_id(&projects).as_deref(), Some("live-app"));
+        assert_eq!(first_active_id(&[project("frozen", "冻结", "frozen")]), None);
     }
 
     #[test]
