@@ -899,7 +899,8 @@ pub fn forward(params: &mut Value) -> Result<()> {
     let secret = record["secret"].clone();
     let api_key = account::bearer(&secret)?;
     let account_id = account::identity(&secret);
-    let project_id = project::project_of(&api_key, &secret)?;
+    // 每次对话都先从项目列表解析当前可用项目，避免旧账号保存的 projectUrlId 已删除/冻结后仍被优先使用。
+    let project_id = project::for_chat(&record, &api_key)?;
 
     let wire_model = params["wire_model"].as_str().unwrap_or("").trim().to_string();
     let requested_model = if !wire_model.is_empty() {

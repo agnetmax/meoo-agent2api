@@ -169,26 +169,32 @@ pub fn resolve(api_key: &str, explicit: &str, identity_project: &str) -> Result<
     pick_or_create(api_key)
 }
 
-/// 对话 / 目录 / 用量时取项目：优先已保存的，缺失时（旧账号）回退到身份/项目列表。
-pub fn project_of(api_key: &str, secret: &Value) -> Result<String> {
-    let stored = account::scalar(secret, &["projectUrlId", "project_url_id"]);
+/// 每次对话前都从项目列表解析当前可用项目：保存的 `projectUrlId` 仍在列表中且未冻结时
+/// 优先复用它；否则自动取列表中首个非冻结项目，全部不可用时新建并写回账号。
+pub fn for_chat(record: &Value, api_key: &str) -> Result<String> {
+    let stored = account::scalar(&record["secret"], &["projectUrlId", "project_url_id"]);
+    let projects = list(api_key)?;
+    if let Some(usable) = find_usable(&projects, &stored) {
+        if usable.eq_ignore_ascii_case(&stored) {
+            return Ok(usable);
+        }
+        return persist_project(record, &stored, &usable);
+    }
+    let created = create(api_key)?;
+    persist_project(record, &stored, &created)
+}
+
+/// 从当次拉取的项目列表中选出可用项目：保存的项目可用则保留，否则取首个非冻结项目。
+fn find_usable(projects: &[Project], stored: &str) -> Option<String> {
     if !stored.is_empty() {
-        return Ok(stored);
+        if let Some(project) = projects
+            .iter()
+            .find(|item| item.url_id.eq_ignore_ascii_case(stored) && !is_frozen(item))
+        {
+            return Some(project.url_id.clone());
+        }
     }
-    let ident = client::get_data(
-        api_key,
-        "",
-        "GET",
-        endpoints::IDENTITY_PATH,
-        None,
-        "读取账号身份",
-        20_000,
-    )?;
-    let identity_project = account::scalar(&ident, &["project_url_id", "projectUrlId"]);
-    if !identity_project.is_empty() {
-        return Ok(identity_project);
-    }
-    pick_or_create(api_key)
+    first_active_id(projects)
 }
 
 fn first_active_id(projects: &[Project]) -> Option<String> {
@@ -196,6 +202,39 @@ fn first_active_id(projects: &[Project]) -> Option<String> {
         .iter()
         .find(|item| !is_frozen(item) && !item.url_id.is_empty())
         .map(|item| item.url_id.clone())
+}
+
+/// 把本次解析出的项目写回账号（比较再写：若并发请求已写入其他可用项目，直接复用）。
+fn persist_project(record: &Value, previous: &str, new_id: &str) -> Result<String> {
+    let _lock = AccountLock::acquire()?;
+    let current = account::current()?;
+    if current["id"] != record["id"] || current["identity"] != record["identity"] {
+        return Err(Error::http(409, "Meoo 账号已切换，未自动切换项目")
+            .with_code("account_changed"));
+    }
+    let mut secret = current["secret"].clone();
+    let stored = account::scalar(&secret, &["projectUrlId", "project_url_id"]);
+    if !stored.is_empty() && stored.eq_ignore_ascii_case(new_id) {
+        return Ok(stored);
+    }
+    if !stored.is_empty() && !stored.eq_ignore_ascii_case(previous) {
+        return Ok(stored);
+    }
+    secret["projectUrlId"] = json!(new_id.to_string());
+    if secret.get("project_url_id").is_some() {
+        secret["project_url_id"] = json!(new_id.to_string());
+    }
+    // 写回新 projectUrlId；即使宿主暂时拒绝保存也不阻塞本次对话，
+    // 下一次对话仍会重新拉取项目列表解析可用项目。
+    let _ = sdk::host(
+        "account.update",
+        json!({
+            "expect": current["secret"],
+            "secret": secret,
+            "public": account::view(&secret),
+        }),
+    );
+    Ok(new_id.to_string())
 }
 
 /// 项目列表可成功读取且当前 project_id 已不在列表里（被删除/被清理）视为缺失。
@@ -283,21 +322,15 @@ pub fn recover(record: &Value, bad_project: &str, api_key: &str) -> Result<Strin
     if secret.get("project_url_id").is_some() {
         secret["project_url_id"] = json!(new_id.clone());
     }
-    let updated = sdk::host(
+    // 写回失败不阻塞本轮重试；下一次对话会从项目列表重新解析。
+    let _ = sdk::host(
         "account.update",
         json!({
-            "expect": current,
+            "expect": current["secret"],
             "secret": secret,
             "public": account::view(&secret),
         }),
-    )?;
-    if updated["updated"] != true {
-        return Err(Error::http(
-            409,
-            "Meoo 账号信息已变化，未能保存自动切换的新项目，请重试",
-        )
-        .with_code("account_changed"));
-    }
+    );
     Ok(new_id)
 }
 
@@ -350,6 +383,21 @@ mod tests {
         ];
         assert_eq!(first_active_id(&projects).as_deref(), Some("live-app"));
         assert_eq!(first_active_id(&[project("frozen", "冻结", "frozen")]), None);
+    }
+
+    #[test]
+    fn chat_selection_prefers_saved_live_else_first_active() {
+        let projects = vec![
+            project("live-a", "项目 A", "active"),
+            project("saved-live", "当前项目", "active"),
+            project("saved-frozen", "冻结项目", "frozen"),
+        ];
+        assert_eq!(find_usable(&projects, "saved-live").as_deref(), Some("saved-live"));
+        assert_eq!(find_usable(&projects, "deleted-old").as_deref(), Some("live-a"));
+        assert_eq!(find_usable(&projects, "saved-frozen").as_deref(), Some("live-a"));
+        assert_eq!(find_usable(&projects, "").as_deref(), Some("live-a"));
+        let all_frozen = vec![project("old", "冻结", "frozen")];
+        assert_eq!(find_usable(&all_frozen, "old"), None);
     }
 
     #[test]
