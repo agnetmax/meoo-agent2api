@@ -2,7 +2,7 @@
 
 把阿里系应用构建 Agent **Meoo（秒悟，meoo.com）** 接入 Agent2API：桌面端通过内嵌**网页登录**完成阿里云登录（支持手机号短信验证码 / 扫码），自动捕获 meoo.com 网页 Cookie 并创建个人 `meoo_ak_` API Key，对话与每日签到都可用；也可粘贴 `meoo_ak_` API Key + 网页 Cookie / 凭据文本。之后在 Agent2API 里直接用 Meoo 的模型与 Agent 对话（按原客户端会话续接）、查看模型与性能档位目录、积分用量，并用网页 Cookie 领取每日登录积分。
 
-- 插件包：`dist/meoo-agent2api-0.1.9-wasm32-unknown-unknown.zip`（本地构建，待发布）
+- 插件包：`dist/meoo-agent2api-0.1.9-wasm32-unknown-unknown.zip`（已发布）
 - 插件 ID：`meoo-agent2api`　provider：`meoo`　版本：**0.1.9**　许可：AGPL-3.0-only　最低主程序：**Agent2API 3.7.6+**（`login.webview-capture.v1`）
   （开发期包 id 为 `agent2api-wasm-meoo`；因 Agent2API 社区收录清单禁止占用官方前缀 `agent2api-wasm-`，发布版改为 `meoo-agent2api`，provider id 不变）
 - 形态：Agent2API 标准 **Provider Plugin（Rust → WASM，wasm32-unknown-unknown）**，符合 [官方插件开发文档](https://github.com/aimod-cc/Agent2API/blob/main/docs/plugin-development.md) 与 [Agent2Providers 编写指南](https://github.com/ProvidersPlugin/Agent2Providers/blob/main/docs/writing-provider-plugin.md)
@@ -64,8 +64,8 @@ cargo build --release --target wasm32-unknown-unknown
 
 ## 发布与收录
 
-- **版本 0.1.9**（2026-12-30，本地构建待发布）：移除原生手机号验证码登录（阿里云 SSO 风控会要求身份验证/滑块页面，纯 HTTP 插件无法完成）；登录方式收敛为「网页登录」（methodIndex 0）+ API Key + 凭据导入。对齐内嵌网页登录声明（`desktopOnly` / `embeddedOnly` / `manualCallback:false`），`webview_capture` 目标源补 `account.aliyun.com` / `passport.aliyun.com`，并补充宿主声明式捕获载荷的 Cookie 回调处理。
-- **版本 0.1.8**（2026-12-29，本地构建未发布）：曾把第 4 个登录方式改为外置浏览器「网页回调登录」；因体验仍与网页登录重复，已移除。
+- **版本 0.1.9**（2026-12-30）：移除原生手机号验证码登录（阿里云 SSO 风控会要求身份验证/滑块页面，纯 HTTP 插件无法完成）；登录方式收敛为「网页登录」（methodIndex 0）+ API Key + 凭据导入。对齐内嵌网页登录声明（`desktopOnly` / `embeddedOnly` / `manualCallback:false`），`webview_capture` 目标源补 `account.aliyun.com` / `passport.aliyun.com`，并补充宿主声明式捕获载荷的 Cookie 回调处理。
+- **版本 0.1.8**（2026-12-29，未发布）：曾把第 4 个登录方式改为外置浏览器「网页回调登录」；因体验仍与网页登录重复，已移除。
 - **版本 0.1.7**（2026-12-28）：改为每次对话前都从项目列表自动解析当前可用 `projectUrlId`，不再沿用旧账号保存的失效项目 —— 保存的项目仍在列表且未冻结时复用，已删除/冻结则自动选择列表中首个非冻结项目（没有则新建）并写回账号；修正 `account.update` 的 `expect` 必须传当前 `secret`，确保新 `projectUrlId` 真正写回账号。
 - **版本 0.1.6**（2026-12-28）：修复项目已被删除/清理后启动 Run 返回 404 `not_found`「资源不存在」被宿主误判为「上游不认识这个模型名」的问题 —— 404 时检查项目列表，若项目缺失则自动切到账号下已有活跃项目（没有则新建）、写回新 `projectUrlId` 并重试本轮对话；无法恢复时改为返回明确的上游错误 `meoo_project_not_found`，不再把 404 透传给宿主做模型名归因；冻结项目同样优先复用已有活跃项目，避免重复建项目。
 - **版本 0.1.5**（2026-12-28）：适配 Meoo Agent 协议更新 —— 模型目录切到全局 `GET /open/v1/agent/capabilities`（不再依赖项目 ID，新账号无项目也能刷新），按 `availability` 只暴露 `available` 模型（过滤 `locked` / `unknown`），恢复 `auto` 模型并支持显式传 `model=auto`，默认模型被锁时回退同档位首个可用模型；`X-Meoo-CLI-Version` 升至 `0.5.9`，scope 不足错误提示改为引导 `agent.run` / `agent.read`。同时处理 Meoo 项目冻结：识别 `project_frozen` / 冻结类 403 后自动新建活跃项目（`{name:"AI 服务", type:"create-desktop"}`）、把新 `projectUrlId` 写回账号并重试本轮对话，登录解析项目跳过冻结项目，创建失败才返回 `meoo_project_frozen`。
@@ -74,11 +74,11 @@ cargo build --release --target wasm32-unknown-unknown
 - **版本 0.1.2**（2026-12-20）：修复 0.1.1 网页登录在浏览器/手机面板报「需要宿主桌面内嵌登录窗口」以及桌面端不会自动捕获 Cookie 的问题 —— 改为阿里云 SSO 回调（`/aliyunLogin`）由插件自己换 `Set-Cookie` 网页 Cookie；外置浏览器模式支持粘贴整行 Cookie；移除 `login.callback.v1` 避免宿主拒绝原始回调/Cookie；补 `sessions.v1` 并把登录上下文存入宿主 session（不再依赖 start 阶段不存在的 login flow 状态）。
 - **版本 0.1.1**（2026-12-20）：修复网页登录账号无法签到 —— 「Meoo 网页登录」改为宿主内嵌官方登录窗口（`browserMode: plugin` + `sdk::cookie_login`）自动捕获 meoo.com 网页 Cookie，并用 Cookie 自动批准 CLI 授权会话换取 `meoo_ak_` API Key，同一账号同时保存 `apiKey` + `webCookie`；原设备授权登录保留为 methodIndex 3 备用入口。（0.1.2 已修复其依赖宿主硬编码捕获 Cookie 与 external 模式报错的问题。）
 - **版本 0.1.0**（2026-12-19 首个公开版本）：网页设备授权登录 / API Key / 凭据文本导入、会话续接、模型目录、积分用量、每日签到。
-- **GitHub**：`https://github.com/agnetmax/meoo-agent2api`，最新 Release `v0.1.7` 附 `meoo-agent2api-0.1.7-wasm32-unknown-unknown.zip` 与同名 `.sha256`，仓库 Topics：`agent2api-plugin`（社区自动收录三件套：根目录清单 + 正式 Release 资产 + Topic）。
-- **Gitee**：`https://gitee.com/agentmax/meoo-agent2api`，最新 Release `v0.1.7` 托管同一资产。
+- **GitHub**：`https://github.com/agnetmax/meoo-agent2api`，最新 Release `v0.1.9` 附 `meoo-agent2api-0.1.9-wasm32-unknown-unknown.zip` 与同名 `.sha256`，仓库 Topics：`agent2api-plugin`（社区自动收录三件套：根目录清单 + 正式 Release 资产 + Topic）。
+- **Gitee**：`https://gitee.com/agentmax/meoo-agent2api`，最新 Release `v0.1.9` 托管同一资产。
 - **自定义插件源**：Agent2API → 插件 → 插件设置 → 插件源，填
   `https://gitee.com/agentmax/agent2api-plugin-source/raw/master/catalog.json`
-  （`catalog.json` 已收录 `meoo-agent2api` 0.1.7）。
+  （`catalog.json` 已收录 `meoo-agent2api` 0.1.9）。
 
 ## 已验证 / 未验证
 
