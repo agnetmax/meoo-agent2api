@@ -510,19 +510,13 @@ pub fn normalize(params: &Value) -> Result<Value> {
                 .unwrap_or(payload)
                 .clone();
             if let Some(index) = payload.get("methodIndex").and_then(Value::as_u64) {
-                if index > 3 {
+                if index > 2 {
                     return Err(Error::http(400, "Meoo 登录方式已变化，请重新选择"));
                 }
                 if index == 0 {
                     return Err(Error::http(
                         400,
                         "该方式为 Meoo 网页登录，请通过「网页登录」入口发起",
-                    ));
-                }
-                if index == 3 {
-                    return Err(Error::http(
-                        400,
-                        "该方式为 Meoo 网页设备授权登录，请通过「网页登录」入口发起",
                     ));
                 }
             }
@@ -895,10 +889,6 @@ mod tests {
             "source": { "kind": "manual", "payload": { "methodIndex": 0, "inputs": {} } }
         }));
         assert!(web.unwrap_err().message.contains("网页登录"));
-        let device = normalize(&json!({
-            "source": { "kind": "manual", "payload": { "methodIndex": 3, "inputs": {} } }
-        }));
-        assert!(device.unwrap_err().message.contains("网页登录"));
         let stale = normalize(&json!({
             "source": { "kind": "manual", "payload": { "methodIndex": 9, "inputs": {} } }
         }));

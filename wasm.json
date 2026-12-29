@@ -24,7 +24,9 @@
       {
         "method": 0,
         "target_origins": [
-          "https://meoo.com"
+          "https://meoo.com",
+          "https://account.aliyun.com",
+          "https://passport.aliyun.com"
         ],
         "allowed_hosts": [
           "meoo.com",
@@ -48,13 +50,15 @@
           "oneday_sid",
           "login_oneday_ticket"
         ],
-        "stable_ms": 1500,
+        "stable_ms": 2500,
         "allow_https_popups": true
       }
     ]
   },
   "origins": [
-    "https://meoo.com"
+    "https://meoo.com",
+    "https://account.aliyun.com",
+    "https://passport.aliyun.com"
   ],
   "memory_mib": 128,
   "concurrency": 8

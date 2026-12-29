@@ -192,6 +192,7 @@ pub(crate) fn mint_api_key(cookie: &str, tenant_id: &str) -> Result<String> {
     ))
 }
 
+#[allow(dead_code)]
 pub fn start(params: &Value) -> Result<Value> {
     let flow = login::flow(params)?;
     let payload = &params["payload"];

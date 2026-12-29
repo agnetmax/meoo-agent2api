@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "agent2api-wasm-sdk"
 version = "0.1.0"
-source = "git+https://github.com/ProvidersPlugin/Agent2Providers?branch=main#06f39dd8b81ffddc7bb4892c68c6e7eda00cdd4e"
+source = "git+https://github.com/ProvidersPlugin/Agent2Providers?branch=main#845e88a58fa3915898ed537737e39d0e422704a1"
 dependencies = [
  "base64",
  "serde",
@@ -223,7 +223,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "meoo-agent2api"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "agent2api-wasm-sdk",
  "base64",

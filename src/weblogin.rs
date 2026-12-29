@@ -2,21 +2,18 @@
 //!
 //! 为什么需要它：每日登录积分（签到）只认网页会话 Cookie（`oneday_sid` +
 //! `login_oneday_ticket`），设备授权只发放 `meoo_ak_` API Key，拿不到网页 Cookie。
-//! 因此主登录方式为「Meoo 网页登录」：
+//! 网页登录（methodIndex 0）：
 //!
-//! 1. **桌面内嵌窗口**：插件先向 Meoo 申请阿里云 SSO 登录地址
+//! 1. 插件先向 Meoo 申请阿里云 SSO 登录地址
 //!    （`GET /api/auth/login_url?edition=personal`，回调固定为
 //!    `https://meoo.com/aliyunLogin`），宿主内嵌窗口打开它；用户完成阿里云
 //!    登录后，宿主在导航到 `/aliyunLogin?code=…&state=…` 前拦截并把回调交给
 //!    `login.callback`。插件拿一次性 `code` 直接请求 `/aliyunLogin`，从
 //!    `Set-Cookie` 取出 `oneday_sid` + `login_oneday_ticket` 网页 Cookie。
-//! 2. **浏览器 / 手机面板（外置浏览器）**：宿主无法拦截系统浏览器导航，插件
-//!    打开 `https://meoo.com/` 让用户在浏览器里登录；用户按 F12 从 meoo.com
-//!    复制整行 Cookie 粘贴到宿主的「授权码或令牌」输入框提交，插件同样能拿到
-//!    完整网页 Cookie。
-//! 3. 拿到 Cookie 后由 `account::normalize` 校验 `/api/v1/user/me`，再用 Cookie
+//! 2. 拿到 Cookie 后由 `account::normalize` 校验 `/api/v1/user/me`，再用 Cookie
 //!    调 `/api/v1/cli/auth/approve` 自动批准 CLI 授权会话换取 `meoo_ak_` API Key，
 //!    同一账号同时保存 API Key（对话）与网页 Cookie（每日签到）。
+//!
 
 use agent2api_wasm_sdk::{self as sdk, http, json, Error, Result, Value};
 use url::Url;
@@ -40,11 +37,7 @@ pub const TTL_MS: i64 = 5 * 60 * 1000;
 
 const EMBEDDED_INSTRUCTIONS: &str = "请在官方登录窗口完成 Meoo 登录（阿里云账号密码 / 短信验证码 / 扫码）；登录成功后宿主会自动捕获 meoo.com 网页 Cookie（oneday_sid + login_oneday_ticket）并创建个人 API Key，可直接对话与每日签到。若窗口没有自动完成，可把 meoo.com 的整行 Cookie 粘贴到下方提交。";
 
-const EXTERNAL_INSTRUCTIONS: &str = "已在新标签页打开 Meoo 官网，请完成阿里云账号登录。登录成功后按 F12 → Network → 点任意 meoo.com 请求 → 复制 Request Headers 里的整行 Cookie（也可在 Application → Cookies → https://meoo.com 里复制 oneday_sid 与 login_oneday_ticket 拼成 `oneday_sid=…; login_oneday_ticket=…`），粘贴到下方「授权码或令牌」输入框提交；插件会自动换好个人 API Key，对话与每日签到都可直接用。";
-
 const EMBEDDED_HINT: &str = "请在官方登录窗口完成 Meoo 登录（阿里云账号密码 / 短信验证码 / 扫码）…";
-
-const EXTERNAL_HINT: &str = "请在浏览器完成 Meoo 登录，然后把 meoo.com 的整行 Cookie（含 oneday_sid 与 login_oneday_ticket）粘贴到下方提交…";
 
 fn host_allowed(host: &str) -> bool {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -61,13 +54,15 @@ fn is_meoo_host(host: &str) -> bool {
 }
 
 fn is_meoo_redirect(url: &Url) -> bool {
+    let query_ok = url.query().is_none()
+        || url.query_pairs().all(|(key, value)| key == "mediaChnl" && value.len() <= 256);
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && url.port_or_known_default() == Some(443)
         && url.host_str().is_some_and(is_meoo_host)
         && url.path() == endpoints::WEB_ALIYUN_CALLBACK_PATH
-        && url.query().is_none()
+        && query_ok
         && url.fragment().is_none()
 }
 
@@ -261,22 +256,27 @@ fn is_meoo_error_url(raw: &str) -> bool {
     })
 }
 
+/// 向 Meoo 申请新的阿里云 SSO 登录地址并校验回调，返回 `(login_url, state)`。
+pub(crate) fn new_sso_login() -> Result<(String, String)> {
+    let raw = client::web_login_url(15_000)
+        .map_err(|error| Error::http(502, format!("获取 Meoo 网页登录地址失败：{}", error.message)))?;
+    validate_login_url(&raw)
+}
+
 pub fn start(params: &Value) -> Result<Value> {
     let payload = &params["payload"];
-    if let Some(index) = payload.get("methodIndex").and_then(Value::as_u64) {
-        if index != 0 {
-            return Err(Error::http(400, "Meoo 网页登录方式无效，请重新选择"));
-        }
+    let method_index = payload.get("methodIndex").and_then(Value::as_u64).unwrap_or(0);
+    if method_index != 0 {
+        return Err(Error::http(400, "Meoo 网页登录方式无效，请重新选择"));
     }
-    let external = payload.get("mode").and_then(Value::as_str) == Some("external");
+    if payload.get("mode").and_then(Value::as_str) == Some("external") {
+        return Err(Error::http(
+            400,
+            "Meoo 网页登录仅支持桌面内嵌窗口；当前环境无法打开内嵌页时请改用「导入凭据文本」粘贴网页 Cookie 或使用 API Key",
+        ));
+    }
     let (name, project_input) = login::login_fields(payload)?;
-    let (login_url, sso_state) = if external {
-        (format!("{}/", endpoints::BASE), String::new())
-    } else {
-        let raw = client::web_login_url(15_000)
-            .map_err(|error| Error::http(502, format!("获取 Meoo 网页登录地址失败：{}", error.message)))?;
-        validate_login_url(&raw)?
-    };
+    let (login_url, sso_state) = new_sso_login()?;
     let mut started = sdk::cookie_login::start(endpoints::PROVIDER_ID, endpoints::BASE, ALLOWED_HOSTS)?;
     let flow = started["flow"]
         .as_str()
@@ -292,21 +292,20 @@ pub fn start(params: &Value) -> Result<Value> {
         "created_at": created,
         "name": name,
         "project_url_id": project_input,
-        "mode": if external { "external" } else { "embedded" },
+        "mode": "embedded",
         "sso_state": sso_state
     });
     sdk::session_put(&flow, session, TTL_MS)?;
     started["url"] = json!(login_url);
     started["allowed_hosts"] = json!(ALLOWED_HOSTS);
-    started["external_browser"] = json!(external);
-    started["instructions"] = json!(if external { EXTERNAL_INSTRUCTIONS } else { EMBEDDED_INSTRUCTIONS });
+    started["external_browser"] = json!(false);
+    started["instructions"] = json!(EMBEDDED_INSTRUCTIONS);
     started["login_ui"] = json!({
-        "browserMode": if external { "external" } else { "plugin" },
-        "manualCallback": true,
-        "callbackInput": "code",
+        "browserMode": "plugin",
+        "manualCallback": false,
+        "callbackInput": "url",
         "cookieCapture": null,
-        "captureCallback": true,
-        "loopbackTargets": []
+        "captureCallback": false
     });
     Ok(started)
 }
@@ -331,6 +330,47 @@ pub fn callback(params: &Value) -> Result<Value> {
     let project = web["project_url_id"].as_str().unwrap_or("").to_string();
     let expected_state = web["sso_state"].as_str().unwrap_or("").to_string();
     let result = (|| -> Result<Value> {
+        if let Some(capture) = sdk::webview_capture::try_parse(&params["source"]["payload"]) {
+            let origin = Url::parse(&capture.origin)
+                .map_err(|_| Error::http(400, "Meoo 登录窗口来源无效，请重新发起网页登录"))?;
+            if origin.scheme() != "https" || !origin.host_str().is_some_and(is_meoo_host) {
+                return Err(Error::http(400, "Meoo 登录窗口来源与预期不符，请重新发起网页登录"));
+            }
+            let mut pairs: Vec<(String, String)> = Vec::new();
+            for cookie in &capture.cookies {
+                let domain = cookie.domain.trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
+                if !is_meoo_host(&domain)
+                    || !account::REQUIRED_COOKIES.contains(&cookie.name.as_str())
+                    || cookie.value.is_empty()
+                    || cookie.value.len() > 8192
+                    || cookie.value.chars().any(|ch| ch.is_control() || ch == ';')
+                {
+                    continue;
+                }
+                pairs.retain(|(name, _)| name != &cookie.name);
+                pairs.push((cookie.name.clone(), cookie.value.clone()));
+            }
+            let cookie = pairs.into_iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; ");
+            if !account::has_required_cookies(&cookie) {
+                return Err(Error::http(409, "Meoo 登录窗口未捕获完整网页 Cookie，请重试"));
+            }
+            let mut effective = params.clone();
+            effective["code"] = json!(cookie);
+            return sdk::cookie_login::callback(endpoints::PROVIDER_ID, &effective, |input| {
+                let mut input = input.clone();
+                let payload = input["source"]["payload"].clone();
+                input["source"]["payload"] = match payload {
+                    Value::Object(mut fields) => {
+                        if !name.is_empty() && fields.get("name").is_none() { fields.insert("name".to_string(), json!(name)); }
+                        if !project.is_empty() && fields.get("projectUrlId").is_none() { fields.insert("projectUrlId".to_string(), json!(project)); }
+                        Value::Object(fields)
+                    }
+                    Value::String(cookie) => json!({ "cookie": cookie, "name": name, "projectUrlId": project }),
+                    other => other,
+                };
+                account::normalize(&input)
+            });
+        }
         let url_field = params["url"].as_str().unwrap_or("").trim();
         let code_field = params["code"].as_str().unwrap_or("").trim();
         let callback_url = if looks_like_http_url(url_field) {
@@ -350,6 +390,10 @@ pub fn callback(params: &Value) -> Result<Value> {
             }
             let cookie = exchange_sso_callback(callback_url, &expected_state)?;
             effective["code"] = json!(cookie);
+        } else if !url_field.is_empty() && code_field.is_empty() {
+            // 回调同时允许直接粘贴 meoo.com 的
+            // 整行 Cookie 兜底；cookie_login::callback 只读取 code 字段，这里转过去。
+            effective["code"] = json!(url_field);
         }
         sdk::cookie_login::callback(endpoints::PROVIDER_ID, &effective, |input| {
             let mut input = input.clone();
@@ -380,11 +424,7 @@ pub fn callback(params: &Value) -> Result<Value> {
 pub fn poll(flow: &str) -> Result<Value> {
     let pending = sdk::session_get(flow).unwrap_or(Value::Null);
     if pending["provider"] == endpoints::PROVIDER_ID && pending["state"] == "waiting" {
-        let external = pending["web"]["mode"].as_str() == Some("external");
-        return Ok(json!({
-            "state": "pending",
-            "hint": if external { EXTERNAL_HINT } else { EMBEDDED_HINT }
-        }));
+        return Ok(json!({ "state": "pending", "hint": EMBEDDED_HINT }));
     }
     Ok(json!({
         "state": "failed",
@@ -404,6 +444,12 @@ mod tests {
     fn validates_meoo_login_url_and_extracts_state() {
         let (url, state) = validate_login_url(SAMPLE_LOGIN_URL).unwrap();
         assert_eq!(url, SAMPLE_LOGIN_URL);
+        assert_eq!(state, "abc123state");
+        let with_channel = SAMPLE_LOGIN_URL.replace(
+            "redirect_uri=https%3A%2F%2Fmeoo.com%2FaliyunLogin",
+            "redirect_uri=https%3A%2F%2Fmeoo.com%2FaliyunLogin%3FmediaChnl%3Dse_test",
+        );
+        let (_, state) = validate_login_url(&with_channel).unwrap();
         assert_eq!(state, "abc123state");
     }
 

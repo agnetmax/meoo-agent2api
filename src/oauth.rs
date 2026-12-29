@@ -618,7 +618,7 @@ fn probe_agent_scope(access: &str) -> Result<()> {
             if error.status == Some(403) && (lower.contains("scope") || lower.contains("授权范围")) {
                 return Err(Error::http(
                     403,
-                    "Meoo 官方 CLI 公开客户端目前只被允许申请 cli.compat 权限，授权拿到的令牌不能调用 Agent 对话（需要 agent.run / agent.read）。请改用「Meoo 网页设备授权登录」或 API Key。",
+                    "Meoo 官方 CLI 公开客户端目前只被允许申请 cli.compat 权限，授权拿到的令牌不能调用 Agent 对话（需要 agent.run / agent.read）。请改用「Meoo 网页登录」或 API Key。",
                 )
                 .with_code("meoo_scope_limited"));
             }

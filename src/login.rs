@@ -2,8 +2,7 @@
 //!
 //! - methodIndex 0：Meoo 网页登录（宿主内嵌官方登录窗口，自动捕获 meoo.com 网页 Cookie，
 //!   再用 Cookie 自动批准 CLI 授权会话换取个人 `meoo_ak_` API Key；对话与每日签到都能用）。
-//! - methodIndex 3：Meoo 网页设备授权登录（外置浏览器，仅发放 API Key，不含签到 Cookie），
-//!   作为没有内嵌浏览器环境时的备用入口。
+//! - methodIndex 1 / 2：API Key / 凭据导入，走 `login.forms.v1` → `account.normalize`。
 //!
 //! 说明：官方 CLI 公开客户端的 OAuth 登录（PKCE + 本机回调）在 Meoo 侧只被批复
 //! `cli.compat` scope，拿到的令牌无法调用 Agent OpenAPI（agent.run / agent.read），
@@ -120,14 +119,13 @@ pub fn start(params: &Value) -> Result<Value> {
     }
     match params["payload"].get("methodIndex").and_then(Value::as_u64) {
         Some(0) | None => weblogin::start(params),
-        Some(3) => device::start(params),
         Some(1 | 2) => Err(Error::http(400, "Meoo API Key 请通过账号表单提交")),
         Some(_) => Err(Error::http(400, "Meoo 登录方式已变化，请重新选择")),
     }
 }
 
 /// 网页登录（methodIndex 0）由宿主内嵌浏览器捕获 Cookie 后回调这里；
-/// 设备授权方式无需回调地址，保留占位失败提示。
+/// 若宿主传 mode=external 打开外置浏览器，也兼容粘贴 SSO 回调地址或 Cookie。
 pub fn callback(params: &Value) -> Result<Value> {
     if params["flow"]
         .as_str()
@@ -161,6 +159,7 @@ pub fn poll(params: &Value) -> Result<Value> {
     }
     match snap.value["phase"].as_str() {
         Some("web") => weblogin::poll(&flow),
+        // 兼容旧版进行中的设备授权流程；新版 methodIndex 0 为网页登录（走 cookie_login flow）。
         Some("device") => device::poll(snap, &flow),
         Some("exchanging") | Some("claiming") => {
             Ok(json!({ "state": "pending", "hint": "正在完成 Meoo 授权，请稍候…" }))

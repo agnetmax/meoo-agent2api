@@ -1,8 +1,8 @@
 {
   "id": "meoo-agent2api",
   "name": "Meoo 秒悟",
-  "description": "接入 Meoo 秒悟 Agent（需 Agent2API 3.7.6+）：桌面内嵌窗口登录后由宿主声明式自动捕获 meoo.com 网页 Cookie 并兑换个人 meoo_ak_ API Key，浏览器/手机面板可粘贴网页 Cookie、API Key 或凭据文本，另支持设备授权（仅 API Key）；支持对话与 conversation_id 会话续接、按账号刷新的全局模型与性能档位目录（按 availability 过滤可用模型并支持 auto）、积分用量查询，以及用网页 Cookie 领取每日登录积分；每次对话前从项目列表自动解析当前可用项目：保存的 projectUrlId 已删除或冻结时自动切换到活跃项目（没有则新建）并写回账号；运行中项目失效也会自动恢复并重试对话。",
-  "version": "0.1.7",
+  "description": "接入 Meoo 秒悟 Agent（需 Agent2API 3.7.6+）：桌面端支持内嵌网页登录（自动捕获 meoo.com 网页 Cookie 并创建个人 meoo_ak_ API Key，每日签到可用），也可粘贴 API Key 或凭据文本；支持对话与 conversation_id 会话续接、按账号刷新的全局模型与性能档位目录（按 availability 过滤可用模型并支持 auto）、积分用量查询，以及用网页 Cookie 领取每日登录积分；每次对话前从项目列表自动解析当前可用项目：保存的 projectUrlId 已删除或冻结时自动切换到活跃项目（没有则新建）并写回账号；运行中项目失效也会自动恢复并重试对话。",
+  "version": "0.1.9",
   "min_app_version": "3.7.6",
   "protocol": 1,
   "license": "AGPL-3.0-only",

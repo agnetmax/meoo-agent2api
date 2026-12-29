@@ -203,7 +203,7 @@ pub fn api_error(reply: &HttpReply, action: &str) -> Error {
         )
     } else if scope_limited {
         format!(
-            "Meoo {action}失败：当前登录凭据的授权范围不足（{detail}）。Agent 对话与模型目录需要 agent.run / agent.read 权限；请重新进行「网页设备授权登录」，或到 meoo.com → 设置 → API 密钥 创建包含 agent.run、agent.read 的 API Key"
+            "Meoo {action}失败：当前登录凭据的授权范围不足（{detail}）。Agent 对话与模型目录需要 agent.run / agent.read 权限；请重新进行「Meoo 网页登录」，或到 meoo.com → 设置 → API 密钥 创建包含 agent.run、agent.read 的 API Key"
         )
     } else if status == 401
         || matches!(
